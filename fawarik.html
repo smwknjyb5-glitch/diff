@@ -1,0 +1,233 @@
+ <!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تحديد الاختلافات بين صورتين</title>
+<style>
+:root{--bg:#0f1b24;--card:#17283a;--line:#27405a;--ink:#eaf2f8;--mut:#9db3c7;--acc:#2ec4b6;--red:#ff4d5a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Tahoma,Arial,sans-serif;line-height:1.7}
+header{padding:18px 14px 6px;text-align:center}
+h1{margin:0;font-size:1.35rem}
+header p{margin:4px 0 0;color:var(--mut);font-size:.92rem}
+main{max-width:980px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.field{flex:1 1 220px}
+label{display:block;font-size:.9rem;color:var(--mut);margin-bottom:4px}
+select,input[type=range]{width:100%}
+select{background:#0f1b24;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:1rem}
+.btn{background:var(--acc);color:#04201d;border:0;border-radius:10px;padding:11px 18px;font-size:1rem;font-weight:bold;cursor:pointer}
+.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mut);cursor:pointer}
+#drop.over{border-color:var(--acc);color:var(--ink)}
+#stat{font-size:1.15rem;font-weight:bold;text-align:center;margin:6px 0}
+#stat b{color:var(--red);font-size:1.5rem}
+.wrap{overflow:auto;border-radius:10px;background:#000;text-align:center}
+canvas{max-width:100%;height:auto;display:block;margin:0 auto}
+.val{color:var(--acc);font-weight:bold}
+.hint{font-size:.85rem;color:var(--mut);margin:6px 0 0}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 تحديد الاختلافات بين صورتين</h1>
+  <p>ارفع صورة واحدة تحتوي صورتين، وسيُظهر البرنامج مواضع الاختلاف</p>
+</header>
+<main>
+  <div class="card">
+    <div id="drop">اضغط هنا لاختيار الصورة (أو اسحبها إلى هذه المنطقة)</div>
+    <input type="file" id="file" accept="image/*" class="hidden">
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="field">
+        <label>طريقة الترتيب</label>
+        <select id="mode">
+          <option value="auto">تلقائي</option>
+          <option value="v">الصورتان جنبًا إلى جنب</option>
+          <option value="h">إحداهما فوق الأخرى</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>الحساسية (عتبة الفرق): <span class="val" id="tv">45</span></label>
+        <input type="range" id="th" min="10" max="200" value="45">
+      </div>
+      <div class="field">
+        <label>أصغر حجم للاختلاف: <span class="val" id="mv">2</span></label>
+        <input type="range" id="mn" min="1" max="12" value="2">
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label style="margin:0"><input type="checkbox" id="nums" checked> إظهار الأرقام</label>
+      <label style="margin:0"><input type="checkbox" id="rects"> مستطيلات بدل الدوائر</label>
+    </div>
+    <p class="hint">إذا ظهرت اختلافات كثيرة خاطئة فارفع الحساسية أو حجم الاختلاف الأدنى، وإذا فاتتك اختلافات فاخفضهما.</p>
+  </div>
+
+  <div class="card">
+    <div id="stat">لم تُرفع صورة بعد</div>
+    <div class="wrap"><canvas id="cv" width="10" height="10"></canvas></div>
+    <div class="row" style="margin-top:12px;justify-content:center">
+      <button class="btn" id="save" disabled>💾 حفظ النتيجة كصورة</button>
+      <button class="btn sec" id="orig" disabled>عرض الصورة الأصلية</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), cx = cv.getContext('2d', {willReadFrequently:true});
+let img = null, showOrig = false;
+
+/* ===== رفع الصورة ===== */
+$('drop').onclick = () => $('file').click();
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); load(e.dataTransfer.files[0]); };
+$('file').onchange = e => load(e.target.files[0]);
+
+function load(f){
+  if(!f || !f.type.startsWith('image/')) return;
+  const im = new Image();
+  im.onload = () => {
+    img = im; showOrig = false;
+    $('drop').textContent = '✔ ' + f.name + ' — اضغط لتغيير الصورة';
+    $('save').disabled = false; $('orig').disabled = false;
+    run();
+  };
+  im.src = URL.createObjectURL(f);
+}
+
+/* ===== عناصر التحكم ===== */
+['mode','th','mn','nums','rects'].forEach(id => $(id).addEventListener('input', () => {
+  $('tv').textContent = $('th').value;
+  $('mv').textContent = $('mn').value;
+  showOrig = false; $('orig').textContent = 'عرض الصورة الأصلية';
+  if(img) run();
+}));
+
+$('orig').onclick = () => {
+  if(!img) return;
+  showOrig = !showOrig;
+  $('orig').textContent = showOrig ? 'عرض النتيجة' : 'عرض الصورة الأصلية';
+  if(showOrig){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; cx.drawImage(img,0,0); }
+  else run();
+};
+
+$('save').onclick = () => {
+  cv.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'differences.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, 'image/png');
+};
+
+/* ===== التحليل ===== */
+function run(){
+  const W = img.naturalWidth, H = img.naturalHeight;
+  cv.width = W; cv.height = H;
+  cx.drawImage(img, 0, 0);
+
+  let mode = $('mode').value;
+  if(mode === 'auto') mode = (W >= H * 1.1) ? 'v' : 'h';
+  const V = mode === 'v';
+  const w = V ? W >> 1 : W;
+  const h = V ? H : H >> 1;
+  const bx = V ? w : 0, by = V ? 0 : h;   // إزاحة الصورة الثانية
+
+  const A = cx.getImageData(0, 0, w, h).data;
+  const B = cx.getImageData(bx, by, w, h).data;
+
+  // حجم الخلية: متوسط الألوان داخل كل خلية يخفف أثر ضغط JPEG والاهتزاز الطفيف
+  const s = Math.max(4, Math.round(Math.min(w, h) / 90));
+  const cols = Math.ceil(w / s), rows = Math.ceil(h / s);
+  const th = +$('th').value;
+  const mark = new Uint8Array(cols * rows);
+
+  for(let cy = 0; cy < rows; cy++){
+    for(let cxx = 0; cxx < cols; cxx++){
+      let ar=0, ag=0, ab=0, br=0, bg=0, bb=0, n=0;
+      const x0 = cxx * s, y0 = cy * s;
+      const x1 = Math.min(x0 + s, w), y1 = Math.min(y0 + s, h);
+      for(let y = y0; y < y1; y++){
+        let i = (y * w + x0) * 4;
+        for(let x = x0; x < x1; x++, i += 4){
+          ar += A[i]; ag += A[i+1]; ab += A[i+2];
+          br += B[i]; bg += B[i+1]; bb += B[i+2]; n++;
+        }
+      }
+      const d = (Math.abs(ar-br) + Math.abs(ag-bg) + Math.abs(ab-bb)) / n;
+      if(d > th) mark[cy * cols + cxx] = 1;
+    }
+  }
+
+  // تجميع الخلايا المتقاربة في مناطق (اتصال حتى مسافة خليتين)
+  const seen = new Uint8Array(cols * rows);
+  const minCells = +$('mn').value;
+  const regions = [];
+  for(let k = 0; k < mark.length; k++){
+    if(!mark[k] || seen[k]) continue;
+    const st = [k]; seen[k] = 1;
+    let minX = 1e9, minY = 1e9, maxX = -1, maxY = -1, cnt = 0;
+    while(st.length){
+      const p = st.pop(), px = p % cols, py = (p / cols) | 0;
+      cnt++;
+      if(px < minX) minX = px; if(px > maxX) maxX = px;
+      if(py < minY) minY = py; if(py > maxY) maxY = py;
+      for(let dy = -2; dy <= 2; dy++){
+        for(let dx = -2; dx <= 2; dx++){
+          const nx = px + dx, ny = py + dy;
+          if(nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const q = ny * cols + nx;
+          if(mark[q] && !seen[q]){ seen[q] = 1; st.push(q); }
+        }
+      }
+    }
+    if(cnt >= minCells) regions.push({x0:minX*s, y0:minY*s, x1:(maxX+1)*s, y1:(maxY+1)*s});
+  }
+
+  // ترتيب القراءة: من الأعلى إلى الأسفل ثم من اليمين إلى اليسار
+  regions.sort((a, b) => (Math.round(a.y0 / (s*6)) - Math.round(b.y0 / (s*6))) || (b.x0 - a.x0));
+
+  // الرسم على الصورتين معًا
+  const lw = Math.max(3, Math.round(Math.min(w, h) / 160));
+  const fs = Math.max(14, Math.round(Math.min(w, h) / 28));
+  cx.lineWidth = lw; cx.strokeStyle = '#ff2d3d';
+  cx.font = 'bold ' + fs + 'px Tahoma, Arial'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+
+  regions.forEach((r, idx) => {
+    const rw = r.x1 - r.x0, rh = r.y1 - r.y0;
+    const pad = s * 1.2;
+    const mx = (r.x0 + r.x1) / 2, my = (r.y0 + r.y1) / 2;
+    const rad = Math.max(rw, rh) / 2 + pad;
+    [[0,0],[bx,by]].forEach(([ox, oy]) => {
+      cx.beginPath();
+      if($('rects').checked){
+        cx.rect(ox + r.x0 - pad, oy + r.y0 - pad, rw + pad*2, rh + pad*2);
+      } else {
+        cx.arc(ox + mx, oy + my, rad, 0, Math.PI * 2);
+      }
+      cx.stroke();
+      if($('nums').checked){
+        const tx = ox + mx, ty = oy + Math.max(fs * .7, my - rad - fs * .6);
+        cx.fillStyle = '#ff2d3d';
+        cx.beginPath(); cx.arc(tx, ty, fs * .75, 0, Math.PI * 2); cx.fill();
+        cx.fillStyle = '#fff'; cx.fillText(String(idx + 1), tx, ty + 1);
+      }
+    });
+  });
+
+  $('stat').innerHTML = regions.length
+    ? 'عدد الاختلافات المكتشفة: <b>' + regions.length + '</b>'
+    : 'لم يُعثر على اختلافات — جرّب خفض الحساسية';
+}
+</script>
+</body>
+</html>
